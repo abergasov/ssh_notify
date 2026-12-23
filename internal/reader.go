@@ -34,10 +34,9 @@ func TailJournal() error {
 		"--lines=0",
 		"--no-pager",
 		"--output=cat",
+		"_UID=0",
 		"_COMM=sshd",
-		"+",
 		"_COMM=sshd-session",
-		"+",
 		"_COMM=sshd-auth",
 	)
 	cmd.Stderr = os.Stderr
@@ -48,15 +47,14 @@ func TailJournal() error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start journalctl: %w", err)
 	}
+	LogMessage("ssh notify service started", "server: "+conf.ServerName)
 
 	scanner := bufio.NewScanner(output)
 	for scanner.Scan() {
 		searchJournalMatch(scanner.Text())
 	}
 	if err := scanner.Err(); err != nil {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 		return fmt.Errorf("read journalctl output: %w", err)
 	}

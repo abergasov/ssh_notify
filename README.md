@@ -72,7 +72,7 @@ SlackTargetChannel =
 KnownIps = 203.0.113.10:PersonalVPN;198.51.100.20:DeployServer
 ```
 
-Replace the example addresses with your own, or leave `KnownIps` empty. Leave both settings for an unused destination empty. End the file with a newline; the current parser skips a final line without one.
+Replace the example addresses with your own, or leave `KnownIps` empty. Leave both settings for an unused destination empty.
 
 ### 3. Start the service
 
@@ -105,9 +105,9 @@ Configure both pairs to send to both destinations. An empty pair disables that d
 
 ### Journald source
 
-Set `SSHLogFile = journald` (exactly, lowercase) to follow systemd's journal instead of a text log. The service runs the fixed command `journalctl --follow --lines=0 --no-pager --output=cat _COMM=sshd + _COMM=sshd-session + _COMM=sshd-auth`; it starts from new entries only and passes each successful-login message through the same notification handling used for files.
+Set `SSHLogFile = journald` (exactly, lowercase) to follow systemd's journal instead of a text log. The service runs the fixed command `journalctl --follow --lines=0 --no-pager --output=cat _UID=0 _COMM=sshd _COMM=sshd-session _COMM=sshd-auth`; it starts from new entries only and passes each successful-login message through the same notification handling used for files.
 
-The supplied service runs as root and can normally read the system journal. If you change it to another user, grant that account journal access (commonly the `systemd-journal` group) and verify it with `sudo -u USER journalctl --no-pager -n 1 _COMM=sshd` before restarting the service.
+The supplied service runs as root and can normally read the system journal. If you change it to another user, grant that account journal access (commonly the `systemd-journal` group) and verify it with `sudo -u USER journalctl --no-pager -n 1 _UID=0 _COMM=sshd _COMM=sshd-session _COMM=sshd-auth` before restarting the service.
 
 ## Service management
 
@@ -148,10 +148,9 @@ sudo systemctl daemon-reload
 | Service cannot load its configuration | Ensure `/etc/ssh_notify.conf` exists and is readable by the service. |
 | Authentication log is missing | Set `SSHLogFile` to the actual text log path, or use the literal `journald` on systems that log only to the system journal. |
 | Service runs but sends nothing | Replace template placeholders and configure both values for at least one destination. Check the service journal for API errors. |
-| Startup notification arrives, but login alerts do not | Open a new SSH connection and check whether it produces a matching `sshd[PID]: Accepted ...` entry in the configured file. |
+| Startup notification arrives, but login alerts do not | Open a new SSH connection. For text logs, look for `sshd[PID]: Accepted ...` in the configured file. For journald, check `journalctl --no-pager -n 20 -o cat _UID=0 _COMM=sshd _COMM=sshd-session _COMM=sshd-auth` for a line starting with `Accepted `. |
 | Telegram reports an error | Check the bot token, chat ID, and whether the bot can send to that chat. An HTML parsing error can also occur if a server label or log entry contains unescaped markup. |
 | Slack reports `invalid_auth`, `channel_not_found`, or `not_in_channel` | Check the bot token, destination channel ID, permissions, and channel membership. |
-| Last configuration setting is ignored | Save the configuration with a trailing newline. |
 | Known-IP labels are unexpected | Use semicolons between `IPv4:Name` entries. See the parsing limitation below. |
 
 ## Behavior and limitations

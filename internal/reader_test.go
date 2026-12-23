@@ -145,18 +145,24 @@ func TestTailJournalUsesJournaldFiltersAndProcessesRawMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantArgs := "--follow\n--lines=0\n--no-pager\n--output=cat\n_COMM=sshd\n+\n_COMM=sshd-session\n+\n_COMM=sshd-auth\n"
+	wantArgs := "--follow\n--lines=0\n--no-pager\n--output=cat\n_UID=0\n_COMM=sshd\n_COMM=sshd-session\n_COMM=sshd-auth\n"
 	if string(args) != wantArgs {
 		t.Fatalf("journalctl args = %q, want %q", args, wantArgs)
 	}
-	select {
-	case message := <-messages:
-		wantMessage := "PersonalVPN login on server\njournal-server\nAccepted publickey for alice from 203.0.113.1 port 22 ssh2"
-		if message != wantMessage {
-			t.Fatalf("notification = %q, want %q", message, wantMessage)
+	wantMessages := map[string]bool{
+		"ssh notify service started\nserver: journal-server":                                                      true,
+		"PersonalVPN login on server\njournal-server\nAccepted publickey for alice from 203.0.113.1 port 22 ssh2": true,
+	}
+	for i := 0; i < 2; i++ {
+		select {
+		case message := <-messages:
+			if !wantMessages[message] {
+				t.Fatalf("unexpected notification: %q", message)
+			}
+			delete(wantMessages, message)
+		case <-time.After(time.Second):
+			t.Fatal("journal start and matching raw message did not send notifications")
 		}
-	case <-time.After(time.Second):
-		t.Fatal("raw Accepted journal message did not send a notification")
 	}
 	select {
 	case message := <-messages:
@@ -167,15 +173,31 @@ func TestTailJournalUsesJournaldFiltersAndProcessesRawMessages(t *testing.T) {
 
 func TestTailJournalReturnsStartError(t *testing.T) {
 	setTestEnv(t, "PATH", t.TempDir())
+	oldConf, oldClient := conf, notificationClient
+	defer func() { conf, notificationClient = oldConf, oldClient }()
+	conf = &Config{ServerName: "journal-server", SlackToken: "token", SlackChannel: "channel"}
+	called := make(chan struct{}, 1)
+	notificationClient = &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
+		called <- struct{}{}
+		return &http.Response{StatusCode: http.StatusOK, Status: "200 OK", Body: io.NopCloser(strings.NewReader("{\"ok\":true}")), Header: make(http.Header)}, nil
+	})}
 
 	err := TailJournal()
 	if err == nil || !strings.Contains(err.Error(), "start journalctl") {
 		t.Fatalf("TailJournal() error = %v, want start error", err)
 	}
+	select {
+	case <-called:
+		t.Fatal("sent a startup notification after journalctl failed to start")
+	case <-time.After(100 * time.Millisecond):
+	}
 }
 
 func TestTailJournalReturnsScannerError(t *testing.T) {
 	journalctlScript(t, strings.Repeat("x", 70000))
+	oldConf := conf
+	defer func() { conf = oldConf }()
+	conf = &Config{}
 
 	err := TailJournal()
 	if err == nil || !strings.Contains(err.Error(), "read journalctl output") {
@@ -189,6 +211,9 @@ func TestTailJournalReturnsChildExitError(t *testing.T) {
 		t.Fatal(err)
 	}
 	setTestEnv(t, "PATH", directory)
+	oldConf := conf
+	defer func() { conf = oldConf }()
+	conf = &Config{}
 
 	err := TailJournal()
 	if err == nil || !strings.Contains(err.Error(), "journalctl exited") {

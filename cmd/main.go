@@ -18,7 +18,6 @@ func main() {
 	log.Println("App build hash:", buildHash)
 
 	if conf.SSHLogFile == internal.JournaldSSHLogFile {
-		internal.LogMessage("ssh notify service started", "server: "+conf.ServerName)
 		log.Print("Journald source selected, start watch")
 		if err := internal.TailJournal(); err != nil {
 			log.Fatal(err)
