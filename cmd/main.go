@@ -17,6 +17,13 @@ func main() {
 	log.Println("App build time:", buildTime)
 	log.Println("App build hash:", buildHash)
 
+	if conf.SSHLogFile == internal.JournaldSSHLogFile {
+		log.Print("Journald source selected, start watch")
+		if err := internal.TailJournal(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if !fileExist(conf.SSHLogFile) {
 		log.Print("ssh log file not found")
 		log.Print("check file exists at", conf.SSHLogFile)

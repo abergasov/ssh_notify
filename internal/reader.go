@@ -2,9 +2,12 @@ package internal
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"os"
+	"os/exec"
 	"regexp"
 	"strings"
 	"time"
@@ -15,12 +18,50 @@ var (
 	acceptReg = regexp.MustCompile(`sshd[[0-9]+]:.Accepted`)
 )
 
+const JournaldSSHLogFile = "journald"
+
 func Tail(filename string) {
 	skipRows := true
 	for {
 		tailUntilRotate(filename, &skipRows)
 		time.Sleep(time.Second)
 	}
+}
+
+func TailJournal() error {
+	cmd := exec.Command("journalctl",
+		"--follow",
+		"--lines=0",
+		"--no-pager",
+		"--output=cat",
+		"_UID=0",
+		"_COMM=sshd",
+		"_COMM=sshd-session",
+		"_COMM=sshd-auth",
+	)
+	cmd.Stderr = os.Stderr
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		return fmt.Errorf("open journalctl output: %w", err)
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start journalctl: %w", err)
+	}
+	LogMessage("ssh notify service started", "server: "+conf.ServerName)
+
+	scanner := bufio.NewScanner(output)
+	for scanner.Scan() {
+		searchJournalMatch(scanner.Text())
+	}
+	if err := scanner.Err(); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		return fmt.Errorf("read journalctl output: %w", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		return fmt.Errorf("journalctl exited: %w", err)
+	}
+	return errors.New("journalctl exited unexpectedly")
 }
 
 func tailUntilRotate(fileName string, skipRows *bool) {
@@ -102,9 +143,20 @@ func checkFileMoved(fileName string, info os.FileInfo) bool {
 }
 
 func searchMatch(row string) {
-	if matched := acceptReg.MatchString(row); !matched {
+	if !acceptReg.MatchString(row) {
 		return
 	}
+	processAcceptedLogin(row)
+}
+
+func searchJournalMatch(row string) {
+	if !strings.HasPrefix(row, "Accepted ") {
+		return
+	}
+	processAcceptedLogin(row)
+}
+
+func processAcceptedLogin(row string) {
 	log.Print("Found matches in auth log", row)
 	var titleMsg string
 	if len(conf.KnownIps) > 0 {
