@@ -26,7 +26,7 @@ Known and unknown IP labels:
 
 You need:
 
-- A Linux server with systemd and a text authentication log containing entries such as `sshd[123]: Accepted publickey for ...`. The default path is `/var/log/auth.log`; set `SSHLogFile` if your system uses another path.
+- A Linux server with systemd and either a text authentication log containing entries such as `sshd[123]: Accepted publickey for ...` or access to the system journal. The default path is `/var/log/auth.log`; set `SSHLogFile` if your system uses another path or `journald` to follow the journal.
 - [Go](https://go.dev/doc/install), Git, and Make to build from source. The module declares Go 1.16; use a maintained Go release.
 - Root or sudo access for installation. The supplied service runs as root so it can read the authentication log.
 - Credentials for at least one notification destination and outbound HTTPS access to its API.
@@ -91,7 +91,7 @@ The configuration file is always read from `/etc/ssh_notify.conf`. Settings use 
 
 | Setting | Purpose | Default when omitted |
 | --- | --- | --- |
-| `SSHLogFile` | Path to the text authentication log | `/var/log/auth.log` |
+| `SSHLogFile` | Path to the text authentication log, or the literal `journald` | `/var/log/auth.log` |
 | `ServerName` | Server label included in notifications | `default_server_name` |
 | `TelegramBotToken` | Telegram bot token; requires `TelegramNotifyChat` | Empty |
 | `TelegramNotifyChat` | Telegram destination chat ID; requires `TelegramBotToken` | Empty |
@@ -102,6 +102,12 @@ The configuration file is always read from `/etc/ssh_notify.conf`. Settings use 
 Configure both pairs to send to both destinations. An empty pair disables that destination; leaving all four values empty disables notifications.
 
 `KnownIps` changes notification labels only. It does not filter notifications or control SSH access.
+
+### Journald source
+
+Set `SSHLogFile = journald` (exactly, lowercase) to follow systemd's journal instead of a text log. The service runs the fixed command `journalctl --follow --lines=0 --no-pager --output=cat _COMM=sshd + _COMM=sshd-session + _COMM=sshd-auth`; it starts from new entries only and passes each successful-login message through the same notification handling used for files.
+
+The supplied service runs as root and can normally read the system journal. If you change it to another user, grant that account journal access (commonly the `systemd-journal` group) and verify it with `sudo -u USER journalctl --no-pager -n 1 _COMM=sshd` before restarting the service.
 
 ## Service management
 
@@ -140,7 +146,7 @@ sudo systemctl daemon-reload
 | Symptom | What to check |
 | --- | --- |
 | Service cannot load its configuration | Ensure `/etc/ssh_notify.conf` exists and is readable by the service. |
-| Authentication log is missing | Set `SSHLogFile` to the actual text log path. Systems that log only to journald need a text log configured first. |
+| Authentication log is missing | Set `SSHLogFile` to the actual text log path, or use the literal `journald` on systems that log only to the system journal. |
 | Service runs but sends nothing | Replace template placeholders and configure both values for at least one destination. Check the service journal for API errors. |
 | Startup notification arrives, but login alerts do not | Open a new SSH connection and check whether it produces a matching `sshd[PID]: Accepted ...` entry in the configured file. |
 | Telegram reports an error | Check the bot token, chat ID, and whether the bot can send to that chat. An HTML parsing error can also occur if a server label or log entry contains unescaped markup. |
@@ -150,7 +156,7 @@ sudo systemctl daemon-reload
 
 ## Behavior and limitations
 
-- Only matching successful SSH authentication entries generate login alerts. Failed attempts, logouts, and journald input are not monitored.
+- Only matching successful SSH authentication entries generate login alerts. Failed attempts and logouts are not monitored.
 - Existing log entries are skipped on each process start. Entries written while the service is stopped are not replayed.
 - Failed notification requests are logged but are not retried or stored for later delivery. In-flight sends can be lost when the process stops.
 - Requests have a 10-second timeout. At most eight sends run concurrently; log processing waits for capacity when they are busy.
