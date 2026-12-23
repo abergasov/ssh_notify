@@ -21,7 +21,7 @@ type Config struct {
 var conf *Config
 
 func New() *Config {
-	parseredConf := readConf()
+	parseredConf := readConf("/etc/ssh_notify.conf")
 	conf = &Config{
 		SSHLogFile:         getVariableOrDefault(parseredConf, "SSHLogFile", "/var/log/auth.log"),
 		TelegramBotToken:   getVariableOrDefault(parseredConf, "TelegramBotToken", ""),
@@ -50,8 +50,8 @@ func New() *Config {
 	return conf
 }
 
-func readConf() *map[string]string {
-	file, err := os.Open("/etc/ssh_notify.conf")
+func readConf(fileName string) *map[string]string {
+	file, err := os.Open(fileName)
 	if err != nil {
 		log.Print("Can't open internal config file /etc/ssh_notify.conf")
 		panic(err.Error())
@@ -61,24 +61,18 @@ func readConf() *map[string]string {
 	tmpConf := map[string]string{}
 	for {
 		line, err := reader.ReadString('\n')
-
-		if err == io.EOF {
-			break
+		if err != nil && err != io.EOF {
+			panic(err.Error())
 		}
 
 		equal := strings.Index(line, "=")
-		if equal == -1 {
-			continue
-		}
-		if key := strings.TrimSpace(line[:equal]); len(key) > 0 {
-			if len(line) <= equal {
-				continue
+		if equal != -1 {
+			if key := strings.TrimSpace(line[:equal]); len(key) > 0 {
+				tmpConf[key] = strings.TrimSpace(line[equal+1:])
 			}
-			tmpConf[key] = strings.TrimSpace(line[equal+1:])
 		}
-
-		if err != nil {
-			panic(err.Error())
+		if err == io.EOF {
+			break
 		}
 	}
 	return &tmpConf
